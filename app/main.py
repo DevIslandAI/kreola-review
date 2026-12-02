@@ -52,6 +52,34 @@ def toks(c, state=None):
     return c["drafts"][draft_of(c, state)]["tokens"] if "drafts" in c else c["tokens"]
 
 
+# Word times from the forced alignment of the reviewer's final text (run 2, tools/build_site_times.py), already moved
+# onto the site's audio. They are used while the clip's final words are still the ones that were aligned: a clip
+# edited since keeps its earlier times until the next alignment.
+bootstrap.fetch("word_times.json")
+_WT = DATA_DIR / "word_times.json"
+TIMES = json.loads(_WT.read_text(encoding="utf-8")) if _WT.exists() else {}
+
+
+def timed_tokens(c, state=None):
+    base, t = toks(c, state), TIMES.get(c["clip_id"])
+    if not t:
+        return base
+    edits, per = (state or {}).get("edits", {}), []
+    for i, tok in enumerate(base):
+        e = edits.get(str(i), {})
+        per.append([] if e.get("gone") else (e.get("show") or tok.get("auto") or tok["t"]).split())
+    if [w for ws in per for w in ws] != t["words"]:
+        return base
+    out, k = [], 0
+    for tok, ws in zip(base, per):
+        if ws:
+            span = t["times"][k:k + len(ws)]
+            tok = {**tok, "s": span[0][0], "e": span[-1][1]}
+            k += len(ws)
+        out.append(tok)
+    return out
+
+
 def auto_tags(c, state=None):
     if "drafts" in c:
         return c["drafts"][draft_of(c, state)]["tags"]
@@ -151,7 +179,7 @@ def excerpt(eid: str):
                      [c["clip_id"] for c in e["clips"]]):
         notes[v["clip_id"]].append(v)
     return {**{k: v for k, v in e.items() if k != "clips"},
-            "clips": [{**c, "tokens": toks(c, st), "tags": auto_tags(c, st), "state": st, "voice": notes[c["clip_id"]]}
+            "clips": [{**c, "tokens": timed_tokens(c, st), "tags": auto_tags(c, st), "state": st, "voice": notes[c["clip_id"]]}
                       | ({"draft": draft_of(c, st)} if "drafts" in c else {})
                       for c in e["clips"] for st in [states.get(c["clip_id"])]]}
 

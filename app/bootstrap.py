@@ -21,19 +21,24 @@ def missing():
     return bool(want - have)
 
 
-def fetch_second():
-    """The Second review set (tools/build_second_review.py) is small: fetch the latest copy at every start.
+def fetch(name):
+    """Small files made on the laptop (second_review.json: tools/build_second_review.py; word_times.json:
+    tools/build_site_times.py): fetch the latest copy at every start.
     Without a token, or if Hugging Face is down, the copy already in DATA_DIR (if any) is used."""
     token = env("HF_TOKEN")
     if not token:
         return
     try:
         from huggingface_hub import hf_hub_download
-        f = hf_hub_download(REPO, f"{PATH}/second_review.json", repo_type="dataset", token=token, local_dir=DATA_DIR / "_download")
-        shutil.move(f, DATA_DIR / "second_review.json")
+        f = hf_hub_download(REPO, f"{PATH}/{name}", repo_type="dataset", token=token, local_dir=DATA_DIR / "_download")
+        shutil.move(f, DATA_DIR / name)
         shutil.rmtree(DATA_DIR / "_download", ignore_errors=True)
     except Exception as e:  # not uploaded yet, or offline
-        print(f"Second review set not fetched ({e!r:.120})", flush=True)
+        print(f"{name} not fetched ({e!r:.120})", flush=True)
+
+
+def fetch_second():
+    fetch("second_review.json")
 
 
 def ensure_data():
