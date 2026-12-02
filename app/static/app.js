@@ -280,7 +280,7 @@ function load(i) {
       <span class="meta"><span class="tag2">Second review</span><i></i><span>${nice(C().category)}</span><i></i><span>${esc(C().orig)}</span><button class="nubtn" id="nubtn"></button></span></div>
     ${C().note ? `<p class="yournote"><b>Your comment:</b> ${esc(C().note)}</p>` : ''}
     <div class="drafts"><span>New transcript in</span><div class="seg">${Object.keys(DRAFT).filter(l => C().drafts[l]).map(l => `<button data-d="${l}" class="${l === C().draft ? 'on' : ''}">${DRAFT[l]}</button>`).join('')}</div>
-      <span class="hint">Pick the closest one, then fix the words. Word times are approximate for now.</span></div>` : `
+      <span class="hint">Pick the closest one, then fix the words.</span></div>` : `
     <div class="extitle" title="${esc(EX.title)}"><span class="et">${esc(EX.title)}</span>
       <span class="meta"><span>${nice(EX.category)}</span><i></i><span>${fmt(EX.duration)}</span><i></i><span><span class="dot ${EX.difficulty}"></span>${DIFF[EX.difficulty]}</span><i></i><span>${langs(EX)}</span><button class="nubtn" id="nubtn"></button></span></div>`) + `
     <div class="player"><button class="play" id="play" aria-label="Play clip"><svg id="pi" width="20" height="20" viewBox="0 0 20 20"><path d="M6 3.5v13l11-6.5z" fill="currentColor"/></svg></button>

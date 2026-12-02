@@ -37,7 +37,8 @@ Every change is saved on the server as you go.
   or English.
 - Each clip shows your first comment and the three versions. Pick the closest version, then fix it like any clip.
   Switching versions clears that clip's fixes, after asking.
-- Word times are estimates until the alignment pass.
+- Word times come from a forced alignment of each version with the audio (Omnilingual CTC on a RunPod GPU,
+  `kreola-data/scripts/runpod_second.py`), so tapping a word plays that word.
 - The first version of these clips, and the clips to remove, stay in the database. The export marks them
   `train: false` with `triage`, and the new clip (`<clip>_r2`) has `replaces`.
 - The box also lists a few clips to listen to again: they are marked Correct but their text is almost all English.
