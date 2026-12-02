@@ -29,8 +29,32 @@ LEXICON = json.loads((ROOT / "data" / "lexicon.json").read_text(encoding="utf-8"
 FIRST = {"mfe_Latn": "K", "fra_Latn": "F", "eng_Latn": "E"}
 TRAIN = ("ok", "fixed")  # verdicts whose text goes into training; "skip" and "unusable" stay out
 
+# Second review (tools/build_second_review.py): the clips whose text was wrong get new drafts to check, in a set of
+# their own ("second"); their first version, and the clips to remove, stay in the database but leave training
+bootstrap.fetch_second()
+_SEC = DATA_DIR / "second_review.json"
+SECOND = json.loads(_SEC.read_text(encoding="utf-8")) if _SEC.exists() else {"groups": {}, "clips": [], "listen": []}
+OUT_OF_TRAINING = {c: g for g in ("retranscribe", "remove") for c in SECOND["groups"].get(g, [])}
+if SECOND["clips"]:
+    EXCERPTS["second"] = {"id": "second", "n": 0, "title": "Second review", "category": "second", "family": "second",
+                          "language": "mfe_Latn", "languages": ["mfe_Latn", "fra_Latn", "eng_Latn"], "difficulty": "hard",
+                          "split": "teach", "duration": sum(c["dur"] for c in SECOND["clips"]), "clips": SECOND["clips"]}
+    CLIPS.update({c["clip_id"]: (EXCERPTS["second"], c) for c in SECOND["clips"]})
 
-def auto_tags(c):
+
+def draft_of(c, state=None):
+    """Second review clips have several drafts: the one the reviewer kept, else the first one shown."""
+    d = (state or {}).get("draft")
+    return d if d in c["drafts"] else c["default"]
+
+
+def toks(c, state=None):
+    return c["drafts"][draft_of(c, state)]["tokens"] if "drafts" in c else c["tokens"]
+
+
+def auto_tags(c, state=None):
+    if "drafts" in c:
+        return c["drafts"][draft_of(c, state)]["tags"]
     t = TAGS.get(c["clip_id"], "")
     return t if len(t) == len(c["tokens"]) else FIRST.get(c["language"], "K") * len(c["tokens"])
 
@@ -72,9 +96,9 @@ def final_words(clip, state, tags=False):
     """The clip's text as the reviewer left it: their edits, else the clean-up's fix, else myt's word.
     With tags=True, also one language letter per final word (a word typed as two gets its letter twice)."""
     edits = (state or {}).get("edits", {})
-    auto = auto_tags(clip)
+    auto = auto_tags(clip, state)
     out, langs = [], []
-    for i, t in enumerate(clip["tokens"]):
+    for i, t in enumerate(toks(clip, state)):
         e = edits.get(str(i), {})
         if not e.get("gone"):
             w = e.get("show") or t.get("auto") or t["t"]
@@ -111,7 +135,9 @@ def overview():
     return {"name": REVIEWER, "hours_done": hours["all"] / 3600, "hours_total": sum(e["duration"] for e in SET["excerpts"]) / 3600,
             "today_hours": today / 3600, "work_hours": work / 3600,
             "done_hours": {k: v / 3600 for k, v in hours.items()}, "total_hours": {k: v / 3600 for k, v in total.items()},
-            "words_fixed": fixed, "voice_notes": notes, "excerpts": items}
+            "words_fixed": fixed, "voice_notes": notes, "excerpts": items,
+            "second": {"clips": len(SECOND["clips"]), "done": sum(1 for c in SECOND["clips"] if (states.get(c["clip_id"]) or {}).get("verdict")),
+                       "listen": SECOND["listen"]}}
 
 
 @app.get("/api/excerpt/{eid}")
@@ -125,7 +151,9 @@ def excerpt(eid: str):
                      [c["clip_id"] for c in e["clips"]]):
         notes[v["clip_id"]].append(v)
     return {**{k: v for k, v in e.items() if k != "clips"},
-            "clips": [{**c, "tags": auto_tags(c), "state": states.get(c["clip_id"]), "voice": notes[c["clip_id"]]} for c in e["clips"]]}
+            "clips": [{**c, "tokens": toks(c, st), "tags": auto_tags(c, st), "state": st, "voice": notes[c["clip_id"]]}
+                      | ({"draft": draft_of(c, st)} if "drafts" in c else {})
+                      for c in e["clips"] for st in [states.get(c["clip_id"])]]}
 
 
 @app.get("/api/lexicon")
@@ -148,6 +176,7 @@ class ClipState(BaseModel):
     why: list = []              # reasons for the whole clip
     note: str = ""
     seconds: float = 0
+    draft: str | None = None    # Second review: the draft kept (ht, fr or en)
 
 
 @app.put("/api/clip/{clip_id}")
@@ -156,7 +185,9 @@ def put_clip(clip_id: str, s: ClipState):
         raise HTTPException(404)
     if s.verdict not in (None, "", "ok", "fixed", "skip", "unusable"):
         raise HTTPException(400)
-    store.save_clip(clip_id, CLIPS[clip_id][0]["id"], s.verdict, s.edits, s.why, s.note, max(0, min(s.seconds, 3600)))
+    if s.draft is not None and s.draft not in CLIPS[clip_id][1].get("drafts", {}):
+        raise HTTPException(400)
+    store.save_clip(clip_id, CLIPS[clip_id][0]["id"], s.verdict, s.edits, s.why, s.note, max(0, min(s.seconds, 3600)), s.draft)
     return {"ok": True}
 
 
@@ -225,16 +256,20 @@ def get_voice(vid: int):
 @app.get("/api/export", response_class=PlainTextResponse)
 def export():
     """One JSON line per reviewed clip: final text and its word languages, verdict (train = goes into training),
-    reasons, comments, voice-note transcripts, teach/exam."""
+    reasons, comments, voice-note transcripts, teach/exam. A Second review clip ("<clip>_r2") replaces its first
+    version, which then has train false and triage "retranscribe"; the clips to remove have triage "remove"."""
     states, lines = store.clip_states(), []
     notes = defaultdict(list)
     for v in store.q("select clip_id, word, transcript from voice"):
         notes[v["clip_id"]].append(v)
     for cid, s in states.items():
         e, c = CLIPS[cid]
+        e = EXCERPTS[c["src"]] if "src" in c else e
         words, langs = final_words(c, s, tags=True)
+        extra = {"replaces": c["orig"], "draft": draft_of(c, s)} if "drafts" in c else {"triage": OUT_OF_TRAINING.get(cid)}
         lines.append(json.dumps({"clip_id": cid, "excerpt_id": e["id"], "split": e["split"], "verdict": s["verdict"],
-                                 "train": s["verdict"] in TRAIN, "text": " ".join(words), "word_langs": langs, "myt_text": " ".join(t["t"] for t in c["tokens"]),
+                                 "train": s["verdict"] in TRAIN and cid not in OUT_OF_TRAINING, **extra,
+                                 "text": " ".join(words), "word_langs": langs, "myt_text": " ".join(t["t"] for t in toks(c, s)),
                                  "edits": s["edits"], "clip_reasons": s["why"], "clip_note": s["note"],
                                  "voice_notes": notes[cid], "seconds": s["seconds"], "updated_at": s["updated_at"]}, ensure_ascii=False))
     return "\n".join(lines) + "\n"

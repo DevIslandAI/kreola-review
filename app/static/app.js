@@ -90,6 +90,7 @@ async function overview() {
       <span class="go"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></a>`
       : '<div class="upnext"><span class="ut"><small>All done</small><b>Every recording is reviewed 🎉</b></span></div>'}
   </div>
+  ${secondBox(ov.second)}
   <div style="margin-top:20px">
     <div class="card"><h2>Your ${Math.round(ov.hours_total)} hours</h2>
       <div class="stack">${fams.map(([f, h], i) => `<i style="flex:${h};background:${fcol(f)}"><em class="tip">${nice(f)} · ${Math.round(h / famTot * 100)}% · ${hm(h)}</em></i>`).join('')}</div>
@@ -98,6 +99,20 @@ async function overview() {
   <div class="card" style="margin-top:20px"><h2>Recordings by category</h2><div id="cats"></div></div></section>`;
   $$('.stack i').forEach(el => el.onclick = () => { const on = el.classList.contains('on'); $$('.stack i').forEach(x => x.classList.remove('on')); if (!on) el.classList.add('on'); });
   cats();
+}
+/* Second review: the clips you said were wrongly transcribed, with a new transcript to check (and a few to listen to) */
+function secondBox(x) {
+  if (!x || !x.clips) return '';
+  const p = Math.round(x.done / x.clips * 100), left = x.clips - x.done;
+  return `<div class="card second" style="margin-top:20px">
+    <div class="shead"><span class="sbadge">2</span><div><h2>Second review</h2>
+      <p class="sub">New transcripts for the ${x.clips} clips you said were wrong. Check each one like a normal clip.</p></div>
+      <a class="btn ${left ? 'primary' : 'ghost'}" href="#/r/second">${left ? (x.done ? 'Continue' : 'Start') + ' →' : '✓ Done'}</a></div>
+    <div class="rowbar" style="margin:14px 0 0;grid-template-columns:1fr 150px"><div class="bar"><i style="width:${p}%"></i></div><span class="n">${x.done} of ${x.clips} clips · ${p}%</span></div>
+    ${x.listen.length ? `<details class="listen"><summary>Also listen to ${x.listen.length} clips</summary>
+      <p class="hint">You marked them Correct, but the text is almost all English. If the audio is not English, add a comment.</p>
+      <div class="lchips">${x.listen.map(l => `<a class="chip" href="#/r/${encodeURIComponent(l.src)}/${l.index}" title="${esc(l.title)}">${esc(l.clip_id)}</a>`).join('')}</div></details>` : ''}
+  </div>`;
 }
 /* categories: tiles grouped by family, each with its clip progress; a tile opens the category page */
 function catStats() {
@@ -198,12 +213,11 @@ async function review(id, start) {
   if (!OV) OV = await api('overview');
   pill(OV);
   EX = await api('excerpt/' + encodeURIComponent(id));
-  audio.src = 'api/audio/' + encodeURIComponent(id);
   const first = EX.clips.findIndex(c => !c.state?.verdict);
   cur = start || (first < 0 ? 0 : first);
   $('#main').innerHTML = `<section class="screen">
   <div class="rvbar" id="rvbar">
-    <a class="back" href="#/c/${encodeURIComponent(EX.category)}" title="Back to ${nice(EX.category)}"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Back</span></a>
+    <a class="back" href="${EX.id === 'second' ? '#/' : '#/c/' + encodeURIComponent(EX.category)}" title="Back to ${EX.id === 'second' ? 'Overview' : nice(EX.category)}"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Back</span></a>
     <span class="grow"></span>
     <div class="rvnav"><button class="nb" id="prevc" aria-label="Previous clip" title="Previous clip (←)">‹</button><span id="clipno"></span><button class="nb" id="nextc" aria-label="Next clip" title="Next clip (→)">›</button></div>
     <button class="btn quiet helpbtn" id="helpbtn" title="Translate / find a word"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h8M8 3v2M6 5c0 4 2 7 6 9M10 5c0 3-2 6-6 8"/><path d="m13 21 4-9 4 9M14.5 18h5"/></svg><span class="tw">Translate</span></button>
@@ -245,13 +259,30 @@ function rail() {
   $$('#rail .c').forEach(b => b.onclick = () => load(+b.dataset.i));
   $('#rail .c.on')?.scrollIntoView({block: 'nearest', inline: 'nearest'});
 }
+let audioSrc = '';
+const DRAFT = {ht: 'Kreol', fr: 'French', en: 'English'};
+/* Second review: another draft replaces the words of this clip (your fixes on it are cleared, after asking) */
+function useDraft(l) {
+  const c = C(); if (l === c.draft || !c.drafts[l]) return;
+  if (Object.keys(S().edits).length && !confirm(`Your fixes on this clip will be cleared. Use the ${DRAFT[l]} version?`)) return;
+  c.draft = l; c.tokens = c.drafts[l].tokens; c.tags = c.drafts[l].tags; S().edits = {}; S().draft = l;
+  save(); load(cur); toast(`${DRAFT[l]} version`);
+}
 function load(i) {
   closeCard(); stopAudio(); flushTime(); cur = i;
   if (i < EX.clips.length) seen.add(i);
   if (i >= EX.clips.length) return finished();
-  $('#clipcard').innerHTML = `
+  const src = 'api/audio/' + encodeURIComponent(C().src || EX.id);
+  if (src !== audioSrc) { audioSrc = src; audio.src = src; }
+  const two = !!C().drafts;
+  $('#clipcard').innerHTML = (two ? `
+    <div class="extitle" title="${esc(C().title)}"><span class="et">${esc(C().title)}</span>
+      <span class="meta"><span class="tag2">Second review</span><i></i><span>${nice(C().category)}</span><i></i><span>${esc(C().orig)}</span><button class="nubtn" id="nubtn"></button></span></div>
+    ${C().note ? `<p class="yournote"><b>Your comment:</b> ${esc(C().note)}</p>` : ''}
+    <div class="drafts"><span>New transcript in</span><div class="seg">${Object.keys(DRAFT).filter(l => C().drafts[l]).map(l => `<button data-d="${l}" class="${l === C().draft ? 'on' : ''}">${DRAFT[l]}</button>`).join('')}</div>
+      <span class="hint">Pick the closest one, then fix the words. Word times are approximate for now.</span></div>` : `
     <div class="extitle" title="${esc(EX.title)}"><span class="et">${esc(EX.title)}</span>
-      <span class="meta"><span>${nice(EX.category)}</span><i></i><span>${fmt(EX.duration)}</span><i></i><span><span class="dot ${EX.difficulty}"></span>${DIFF[EX.difficulty]}</span><i></i><span>${langs(EX)}</span><button class="nubtn" id="nubtn"></button></span></div>
+      <span class="meta"><span>${nice(EX.category)}</span><i></i><span>${fmt(EX.duration)}</span><i></i><span><span class="dot ${EX.difficulty}"></span>${DIFF[EX.difficulty]}</span><i></i><span>${langs(EX)}</span><button class="nubtn" id="nubtn"></button></span></div>`) + `
     <div class="player"><button class="play" id="play" aria-label="Play clip"><svg id="pi" width="20" height="20" viewBox="0 0 20 20"><path d="M6 3.5v13l11-6.5z" fill="currentColor"/></svg></button>
       <div class="track"><div class="scrub" id="scrub"><div id="ticks"></div><div class="hl" id="hl"></div></div><div class="times"><span id="tcur">0:00</span><span>${fmt(C().dur)}</span></div></div>
       <div class="speed" id="speed"><button data-r=".75">0.75×</button><button data-r="1" class="on">1×</button></div></div>
@@ -260,7 +291,7 @@ function load(i) {
     <div class="sect"><h3>Comment on the whole clip</h3><div class="chips" id="clipchips"></div>
       <div class="field" style="margin-top:12px"><input id="clipnote" placeholder="Anything about this clip"><button class="mic" id="clipmic" title="Record a voice note"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button></div>
       <div id="clipvoice"></div></div>
-    <div class="sect"><h3>Before and after</h3><div class="cmp"><div class="pane"><small>myt wrote</small><p id="before"></p></div>
+    <div class="sect"><h3>Before and after</h3><div class="cmp"><div class="pane"><small>${two ? 'New draft' : 'myt wrote'}</small><p id="before"></p></div>
       <span class="arrow" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
       <div class="pane now"><small>Your version</small><p id="after"></p></div></div></div>`;
   $('#play').onclick = () => { if (audio.paused) playClip(); else stopAudio(); };
@@ -271,6 +302,7 @@ function load(i) {
   $('#clipnote').value = S().note || '';
   $('#clipnote').oninput = e => { S().note = e.target.value; clearTimeout(load.t); load.t = setTimeout(save, 700); };
   $('#nubtn').onclick = openNu;
+  $$('.drafts button').forEach(b => b.onclick = () => useDraft(b.dataset.d));
   $('#clipmic').onclick = () => record($('#clipmic'), null, () => voiceList($('#clipvoice'), C().voice.filter(v => v.word == null)));
   voiceList($('#clipvoice'), C().voice.filter(v => v.word == null));
   $('#clipno').innerHTML = `<span class="cw">Clip ${cur + 1} of ${EX.clips.length}</span><span class="cs">${cur + 1}/${EX.clips.length}</span>`; $('#prevc').disabled = cur === 0; $('#nextc').disabled = cur === EX.clips.length - 1; $('#aprev').disabled = cur === 0; $('#anext').disabled = cur === EX.clips.length - 1;
@@ -371,7 +403,7 @@ audio.ontimeupdate = () => { if (stopAt !== null && audio.currentTime >= stopAt)
 function flushTime() { const s = (Date.now() - clipT0) / 1000; clipT0 = Date.now(); return Math.min(s, 600); }
 async function save(v) {
   const s = S(); if (v != null) s.verdict = v || null;  // v: a verdict; "" = back to To review; nothing = keep it
-  try { await api('clip/' + C().clip_id, {method: 'PUT', body: {verdict: v ?? null, edits: s.edits, why: s.why, note: s.note || '', seconds: flushTime()}}); }
+  try { await api('clip/' + C().clip_id, {method: 'PUT', body: {verdict: v ?? null, edits: s.edits, why: s.why, note: s.note || '', seconds: flushTime(), ...(s.draft ? {draft: s.draft} : {})}}); }
   catch (e) { if (e.message !== 'login') toast('Not saved: ' + e.message); }
 }
 async function verdict(v) {
@@ -388,7 +420,7 @@ let seen = new Set(), armed = null;
 const pendingClips = () => EX.clips.filter(c => !c.state?.verdict);
 const editedClip = c => Object.values(c.state?.edits || {}).some(e => e.gone || e.show != null);
 function showApproveAll() {
-  const n = pendingClips().length, on = seen.size === EX.clips.length && n > 0;
+  const n = pendingClips().length, on = seen.size === EX.clips.length && n > 0 && EX.id !== 'second';
   ['#approveall', '#approveall2'].forEach(k => { $(k).hidden = !on; $(k).classList.remove('armed'); $(k).textContent = `✓ Approve all ${n} clip${n > 1 ? 's' : ''}`; });
   clearTimeout(armed); armed = null;
 }
@@ -413,6 +445,9 @@ async function finished() {
   stopAudio(); $('#clipcard').innerHTML = '<div class="donebox"><p class="sub">Saving…</p></div>';
   OV = await api('overview'); pill(OV); rail();
   $('#ok').hidden = $('#skip').hidden = $('#actbar').hidden = $('#approveall2').hidden = true; $('#clipno').textContent = 'Done'; $('#nextc').disabled = true; $('#prevc').disabled = false;
+  if (EX.id === 'second') return ($('#clipcard').innerHTML = `<div class="donebox"><span class="st done" style="width:44px;height:44px;margin:0 auto;font-size:1.1rem">✓</span>
+    <h1>Second review: ${OV.second.done} of ${OV.second.clips} clips</h1><p class="sub">${OV.second.done === OV.second.clips ? 'Every new transcript is checked.' : 'Some clips are still to check: they show without a tick on the left.'}</p>
+    <div style="display:flex;justify-content:center;margin-top:22px"><a class="btn primary" href="#/">Overview</a></div></div>`);
   const n = nextUp(OV, EX.category) || nextUp(OV);
   $('#clipcard').innerHTML = `<div class="donebox"><span class="st done" style="width:44px;height:44px;margin:0 auto;font-size:1.1rem">✓</span>
     <h1>Recording done</h1><p class="sub">${hm(OV.hours_done)} of ${Math.round(OV.hours_total)} h reviewed.</p>

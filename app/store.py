@@ -29,6 +29,9 @@ def db():
     c = sqlite3.connect(DATA_DIR / "reviews.db", check_same_thread=False)
     c.row_factory = sqlite3.Row
     c.executescript(SCHEMA)
+    if "draft" not in {r[1] for r in c.execute("pragma table_info(clips)")}:  # Second review: which new draft was kept
+        c.execute("alter table clips add column draft text")
+        c.commit()
     return c
 
 
@@ -43,12 +46,14 @@ def q(sql, args=(), one=False):
     return (dict(rows[0]) if rows else None) if one else [dict(r) for r in rows]
 
 
-def save_clip(clip_id, excerpt_id, verdict, edits, why, note, seconds):
-    """verdict None keeps the clip's verdict; "" clears it (back to "to review")."""
-    q("""insert into clips(clip_id, excerpt_id, verdict, edits, why, note, seconds, updated_at) values(?,?,?,?,?,?,?,?)
+def save_clip(clip_id, excerpt_id, verdict, edits, why, note, seconds, draft=None):
+    """verdict None keeps the clip's verdict; "" clears it (back to "to review"). draft None keeps the chosen draft."""
+    q("""insert into clips(clip_id, excerpt_id, verdict, edits, why, note, seconds, updated_at, draft) values(?,?,?,?,?,?,?,?,?)
          on conflict(clip_id) do update set verdict=nullif(coalesce(excluded.verdict, clips.verdict), ''), edits=excluded.edits,
-         why=excluded.why, note=excluded.note, seconds=clips.seconds+excluded.seconds, updated_at=excluded.updated_at""",
-      (clip_id, excerpt_id, verdict, json.dumps(edits, ensure_ascii=False), json.dumps(why, ensure_ascii=False), note, seconds, time.time()))
+         why=excluded.why, note=excluded.note, seconds=clips.seconds+excluded.seconds, updated_at=excluded.updated_at,
+         draft=coalesce(excluded.draft, clips.draft)""",
+      (clip_id, excerpt_id, verdict, json.dumps(edits, ensure_ascii=False), json.dumps(why, ensure_ascii=False), note, seconds, time.time(),
+       draft))
 
 
 def clip_states(excerpt_id=None):

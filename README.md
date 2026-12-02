@@ -31,6 +31,17 @@ Works on a laptop and on a phone. Screens:
 
 Every change is saved on the server as you go.
 
+**Second review** (a box on the Overview)
+- The clips whose text was wrong (mostly: MyT translated Kreol or French speech into English) get a new transcript.
+  It is made by myt with the language forced: Kreol (sent as Haitian Creole, the closest language it knows), French,
+  or English.
+- Each clip shows your first comment and the three versions. Pick the closest version, then fix it like any clip.
+  Switching versions clears that clip's fixes, after asking.
+- Word times are estimates until the alignment pass.
+- The first version of these clips, and the clips to remove, stay in the database. The export marks them
+  `train: false` with `triage`, and the new clip (`<clip>_r2`) has `replaces`.
+- The box also lists a few clips to listen to again: they are marked Correct but their text is almost all English.
+
 **Getting around**
 - **On a laptop:** ← and → change clips, Space plays or pauses (both ignored while typing).
 - **On a phone:**
@@ -55,6 +66,7 @@ Every change is saved on the server as you go.
 | `tools/build_dictionary.py` | rebuilds the dictionary from the vocabulary sheet |
 | `tools/tag_languages.py` | tags the language of every word -> `app/data/word_tags.json` (`--rules-only`: free; without it, Claude re-checks the mixed clips, about $6) |
 | `tools/build_lexicon.py` | the French / Kreol spelling pairs for the spelling check -> `app/data/lexicon.json` |
+| `tools/build_second_review.py` | the Second review set from the triage and the new drafts -> `DATA_DIR/second_review.json` (`--upload`: to HF, the site fetches it at every start) |
 
 **Review data never goes to git.** It lives in `DATA_DIR`: `review_set.json`, `audio/` (~210 MB), and `reviews.db` +
 `voice/` (your work). On the laptop that is `../kreola-data/00_review/platform/data`; on the server, the `/data` volume.

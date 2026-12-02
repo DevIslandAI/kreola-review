@@ -484,3 +484,21 @@ a.upnext:active{transform:scale(.985)}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media (prefers-reduced-transparency:reduce){.top,.wc,.rvbar{background:var(--card);backdrop-filter:none}}
+
+/* Second review: the box on the overview, and the extras on its clips (your comment, the choice of draft) */
+.card.second{border:1px solid color-mix(in srgb,var(--sage) 35%,transparent)}
+.second .shead{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.second .shead h2{margin:0}
+.second .shead .sub{margin:4px 0 0}
+.second .shead>div{flex:1;min-width:200px}
+.sbadge{display:grid;place-items:center;width:38px;height:38px;border-radius:50%;background:var(--sage);color:#fff;font-weight:600}
+.second .listen{margin-top:14px;font-size:.85rem;color:var(--ink2)}
+.second .listen summary{cursor:pointer;font-weight:500;color:var(--ink)}
+.second .lchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.second .lchips .chip{text-decoration:none}
+.tag2{color:var(--sage-d);font-weight:600}
+.yournote{margin:10px 0 0;padding:10px 12px;border-radius:12px;background:var(--ivory);box-shadow:var(--inset);font-size:.85rem;color:var(--ink2)}
+.yournote b{color:var(--ink)}
+.drafts{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin-top:12px;font-size:.82rem;color:var(--ink2)}
+.drafts .hint{width:100%;margin:0}
+@media (max-width:767px){.second .shead .btn{width:100%;text-align:center}}
