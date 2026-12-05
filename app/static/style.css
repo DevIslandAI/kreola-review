@@ -530,9 +530,15 @@ a.upnext:active{transform:scale(.985)}
 .tcard .ttop{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:6px}
 .tcard .ttop b{font-weight:600;font-size:.86rem}
 .tcard .tsec{color:var(--ink3);font-size:.78rem;font-variant-numeric:tabular-nums}
-.ttext{font-family:Newsreader,Georgia,serif;font-size:1.12rem;line-height:1.5}
+.ttext{font-family:Newsreader,Georgia,serif;font-size:1.12rem;line-height:1.5;max-height:60vh;overflow:auto}
 .ttext.none{color:var(--ink3);font-style:italic;font-family:inherit;font-size:.9rem}
 .twait{display:flex;gap:10px;align-items:center;color:var(--sage-d);font-size:.88rem}
+.tbar{height:6px;border-radius:3px;background:var(--mist);overflow:hidden;margin-top:10px;position:relative}
+.tbar i{display:block;height:100%;width:0;background:var(--sage);border-radius:3px;transition:width .6s ease}
+.tbar.up{margin-top:8px}
+.tbar.busy i{width:30%!important;position:absolute;animation:tbar 1.4s ease-in-out infinite}
+@keyframes tbar{from{left:-30%}to{left:100%}}
+@media (prefers-reduced-motion:reduce){.tbar.busy i{animation:none;left:0;width:100%!important;opacity:.35}}
 .terr{color:#8E4535;font-size:.86rem}
 .tryhist .tryres{margin-top:12px}
 @media (max-width:720px){.trybox{grid-template-columns:1fr;grid-template-areas:"mic" "state" "up" "models";justify-items:center;text-align:center}

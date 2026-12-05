@@ -5,8 +5,12 @@
   into DATA_DIR/models and loaded the first time they are used (~10 s, ~1.1 GB of memory each).
 - myt goes through its API, like the voice notes.
 Long recordings are cut into pieces of at most 30 s at the quietest moment (the models were trained on clips of up to
-30 s), transcribed piece by piece and joined. Every try is kept in DATA_DIR/tries (audio + results) for comparing later.
+30 s), transcribed piece by piece and joined; myt gets pieces of up to 2 min. Every try is kept in DATA_DIR/tries
+(audio + results) for comparing later.
+A try runs in the background (a meeting of 20+ minutes takes minutes, longer than a phone keeps a page open): start()
+returns at once, and the page asks status() every few seconds. Our models take turns on the processor, one at a time.
 """
+import contextlib
 import json
 import subprocess
 import threading
@@ -27,9 +31,10 @@ MODELS = {  # shown in this order; "repo_dir" = the folder of the int8 files in 
                      "repo_dir": "onnx/base_300m_v2"},
 }
 DEFAULT = ["kreola_v1", "myt"]
-MAX_SECONDS = 300  # one try: at most 5 minutes of audio
+MAX_SECONDS = int(float(env("TRY_MAX_MINUTES", "60")) * 60)  # one try: at most an hour of audio
 MYT_MINUTES_PER_DAY = float(env("TRY_MYT_MINUTES_PER_DAY", "60"))  # myt is paid: cap the audio sent to it from this page
 PIECE = 30
+MYT_PIECE = 120  # myt is sent pieces of up to 2 min (cut at a quiet moment), so no single request is huge or slow
 TRIES = DATA_DIR / "tries"
 _loaded, _lock = {}, threading.Lock()
 
@@ -99,11 +104,11 @@ def decode(path):
     return np.frombuffer(raw, dtype=np.float32)
 
 
-def pieces(a):
+def pieces(a, longest=PIECE, shortest=20):
     """Cut at the quietest 0.2 s between 20 and 30 s, again and again, so no piece is longer than 30 s."""
     out, start, win = [], 0, SR // 5
-    while len(a) - start > PIECE * SR:
-        lo, hi = start + 20 * SR, start + PIECE * SR
+    while len(a) - start > longest * SR:
+        lo, hi = start + shortest * SR, start + longest * SR
         seg = a[lo:hi]
         n = len(seg) // win
         energy = (seg[: n * win].reshape(n, win) ** 2).mean(axis=1)
@@ -114,14 +119,43 @@ def pieces(a):
     return [p for p in out if len(p) > SR // 10]
 
 
-def run_local(name, a):
+def run_local(name, a, progress=lambda done, total: None):
     rec = recognizer(name)
-    texts = []
-    for p in pieces(a):
+    texts, ps = [], pieces(a)
+    for i, p in enumerate(ps):
         s = rec.create_stream()
         s.accept_waveform(SR, p)
         rec.decode_stream(s)
         texts.append(s.result.text.strip())
+        progress(i + 1, len(ps))
+    return " ".join(t for t in texts if t)
+
+
+def run_myt(a, progress=lambda done, total: None):
+    """myt on pieces of up to 2 min; any error stops it (a transcript with holes would look complete)."""
+    if not (voice.MYT_KEY and voice.MYT_BASE):
+        raise RuntimeError("No myt key on this server")
+    import httpx
+    texts, ps = [], pieces(a, MYT_PIECE, MYT_PIECE * 3 // 4)
+    TRIES.mkdir(parents=True, exist_ok=True)
+    for i, p in enumerate(ps):
+        tmp = TRIES / f"_myt_{uuid.uuid4().hex[:8]}.flac"  # a real file: piped FLAC has no length and myt misreads it
+        try:
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(SR), "-ac", "1", "-i", "-", str(tmp)],
+                           input=p.tobytes(), check=True)
+            flac = tmp.read_bytes()
+        finally:
+            tmp.unlink(missing_ok=True)
+        try:
+            r = httpx.post(f"{voice.MYT_BASE}/audio/transcriptions", headers={"Authorization": f"Bearer {voice.MYT_KEY}"},
+                           files={"file": ("try.flac", flac, "audio/flac")},
+                           data={"model": "myt/myt_asr", "response_format": "json"}, timeout=httpx.Timeout(300, connect=10))
+        except httpx.HTTPError as e:
+            raise RuntimeError(f"myt could not be reached ({type(e).__name__}) at piece {i + 1} of {len(ps)}") from None
+        if r.status_code != 200:
+            raise RuntimeError(f"myt answered {r.status_code} at piece {i + 1} of {len(ps)}")
+        texts.append(r.json().get("text", "").strip())
+        progress(i + 1, len(ps))
     return " ".join(t for t in texts if t)
 
 
@@ -160,29 +194,68 @@ def _read(tid):
 
 
 _write_lock = threading.Lock()
+_jobs = {}  # (try id, model) -> {"state": queued|loading|running, "done": pieces done, "total": pieces, "since": time}
+_cpu = threading.Semaphore(1)  # our models take turns: two at once on the same processor would each go half as fast
 
 
-def run(tid, model):
-    """One model on one saved try; the result is added to the try and returned."""
+def start(tid, models):
+    """Start the chosen models on a saved try, in the background; returns the try with its running jobs."""
     item = _read(tid)
-    if item is None or model not in MODELS:
+    if item is None:
         return None
-    src = TRIES / f"{tid}.webm"
-    if model == "myt" and _myt_minutes_today() + item["duration"] / 60 > MYT_MINUTES_PER_DAY:
-        return {"model": model, "label": MODELS[model]["label"], "text": "", "seconds": 0,
-                "error": f"Today's myt limit ({MYT_MINUTES_PER_DAY:.0f} min of audio) is used up; the other models still work"}
+    models = [m for m in MODELS if m in models and (tid, m) not in _jobs]  # known ones, not already running
+    running = sum((_read(t) or {"duration": 0})["duration"] for t, m in list(_jobs) if m == "myt") / 60
+    if "myt" in models and _myt_minutes_today() + running + item["duration"] / 60 > MYT_MINUTES_PER_DAY:
+        models.remove("myt")
+        _save(tid, {"model": "myt", "label": MODELS["myt"]["label"], "text": "", "seconds": 0,
+                    "error": f"Today's myt limit ({MYT_MINUTES_PER_DAY:.0f} min of audio) would be passed; "
+                             f"the other models still work"})
+    for m in models:
+        _jobs[(tid, m)] = {"state": "queued", "done": 0, "total": 0, "since": time.time()}
+    local = [m for m in models if m != "myt"]
+    if "myt" in models:
+        threading.Thread(target=_job, args=(tid, "myt"), daemon=True).start()
+    if local:
+        threading.Thread(target=lambda: [_job(tid, m) for m in local], daemon=True).start()
+    return status(tid)
+
+
+def _job(tid, model):
+    job = _jobs[(tid, model)]
     t = time.time()
     try:
-        text = voice.transcribe(src) if model == "myt" else run_local(model, decode(src))
-        err = None if (text or model != "myt") else "myt gave no text (is its key set?)"
+        with _cpu if model != "myt" else contextlib.nullcontext():
+            t = time.time()
+            job.update(state="loading" if model != "myt" and model not in _loaded else "running", since=t)
+            a = decode(TRIES / f"{tid}.webm")
+            progress = lambda done, total: job.update(state="running", done=done, total=total)
+            text = run_myt(a, progress) if model == "myt" else run_local(model, a, progress)
+            err = None
     except Exception as e:  # one model failing must not hide the others
         text, err = "", str(e)[:300] if isinstance(e, RuntimeError) else f"{type(e).__name__}: {str(e)[:200]}"
-    res = {"model": model, "label": MODELS[model]["label"], "text": text, "seconds": round(time.time() - t, 1), "error": err}
+    try:
+        _save(tid, {"model": model, "label": MODELS[model]["label"], "text": text, "seconds": round(time.time() - t, 1),
+                    "error": err})
+    finally:
+        _jobs.pop((tid, model), None)
+
+
+def _save(tid, res):
     with _write_lock:
         item = _read(tid)
-        item["results"] = [r for r in item["results"] if r["model"] != model] + [res]
+        item["results"] = [r for r in item["results"] if r["model"] != res["model"]] + [res]
         _write(item)
-    return res
+
+
+def _with_jobs(item):
+    now = time.time()
+    item["jobs"] = {m: {**j, "elapsed": round(now - j["since"])} for (t, m), j in list(_jobs.items()) if t == item["id"]}
+    return item
+
+
+def status(tid):
+    item = _read(tid)
+    return _with_jobs(item) if item else None
 
 
 def _myt_minutes_today():
@@ -198,8 +271,7 @@ def _myt_minutes_today():
 def history(limit=30):
     if not TRIES.exists():
         return []
-    items = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(TRIES.glob("*.json"), reverse=True)[:limit]]
-    return items
+    return [_with_jobs(json.loads(p.read_text(encoding="utf-8"))) for p in sorted(TRIES.glob("*.json"), reverse=True)[:limit]]
 
 
 def audio_path(tid):

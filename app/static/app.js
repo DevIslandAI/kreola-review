@@ -662,25 +662,25 @@ function voiceList(el, arr) {
 }
 $('#wcmic').onclick = () => record($('#wcmic'), cj, () => voiceList($('#wcvoice'), wordVoice(cj)));
 
-/* ───── Try the models: record (or upload) a few words, then see what each model writes ─────
-   The recording is uploaded once; then each chosen model is asked separately, so every card fills in as soon as
-   its model is done instead of waiting for the slowest. myt runs online; our models run on this server's processor
-   one after the other (two at once would only share the same processor). */
-let TRY = null, tryRec = null;
+/* ───── Try the models: record (or upload) a recording, then see what each model writes ─────
+   The recording is uploaded once; the server then runs the chosen models in the background (an hour-long meeting
+   takes minutes) and this page asks every 2 s how far each one is, so every card fills in as soon as its model is
+   done. Leaving the page or locking the phone does not stop it: the try is still running when you come back. */
+let TRY = null, tryRec = null, tryPoll = null;
 const MICI = '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
 const STOPI = '<svg width="28" height="28" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/></svg>';
-function tryLeave() { if (tryRec?.state === 'recording') { tryRec.cancelled = true; tryRec.stop(); } }
+function tryLeave() { clearTimeout(tryPoll); if (tryRec?.state === 'recording') { tryRec.cancelled = true; tryRec.stop(); } }
 function trySel() { return JSON.parse(localStorage.getItem('trySel') || 'null') || TRY.models.filter(m => m.default).map(m => m.id); }
 async function tryPage() {
   TRY = await api('try/models');
   const sel = trySel();
   $('#main').innerHTML = `<div class="screen trypage">
     <h1>Try the models</h1>
-    <p class="sub" style="margin-top:6px">Speak in Kreol, French or English (mixing is fine), then compare what each model writes. Up to ${TRY.max_seconds / 60} minutes.</p>
+    <p class="sub" style="margin-top:6px">Speak in Kreol, French or English (mixing is fine), then compare what each model writes. Up to ${TRY.max_seconds / 60} minutes: a whole meeting works.</p>
     <div class="card trybox">
       <button class="trymic" id="trymic" aria-label="Start recording">${MICI}</button>
       <div class="trystate" id="trystate"><b>Tap to record</b><span>Tap again to stop</span></div>
-      <label class="btn quiet small tryup">or upload a recording<input type="file" id="tryfile" accept="audio/*,video/*" hidden></label>
+      <label class="btn quiet small tryup">or upload a recording<input type="file" id="tryfile" hidden></label>
       <div class="trymodels" id="trymodels">${TRY.models.map(m => `<label class="tm ${m.ready ? '' : 'off'}" title="${esc(m.note)}">
         <input type="checkbox" value="${m.id}" ${sel.includes(m.id) && m.ready ? 'checked' : ''} ${m.ready ? '' : 'disabled'}>
         <span><b>${esc(m.label)}</b><small>${esc(m.ready ? m.note : m.id === 'myt' ? 'no myt key on this server' : 'not installed yet')}</small></span></label>`).join('')}</div>
@@ -691,6 +691,8 @@ async function tryPage() {
   $$('#trymodels input').forEach(i => i.onchange = () => localStorage.setItem('trySel', JSON.stringify($$('#trymodels input:checked').map(x => x.value))));
   $('#trymic').onclick = tryRecord;
   $('#tryfile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) trySend(f, f.name); };
+  const running = (await api('try').catch(() => [])).find(x => Object.keys(x.jobs || {}).length);
+  if (running && $('#tryout')) { $('#tryout').innerHTML = tryCard(running, Object.keys(running.jobs)); tryPlayer($('#tryout')); tryWatch(running.id); }
   tryHistory();
 }
 async function tryRecord() {
@@ -713,29 +715,72 @@ async function tryRecord() {
   };
   r.start(); btn.classList.add('rec'); btn.innerHTML = STOPI; btn.setAttribute('aria-label', 'Stop recording');
 }
+function tryUpload(blob, name, onPct) {  // XHR, not fetch: fetch cannot report upload progress
+  return new Promise((ok, fail) => {
+    const x = new XMLHttpRequest(), fd = new FormData(); fd.append('file', blob, name);
+    x.open('POST', 'api/try');
+    x.upload.onprogress = e => e.lengthComputable && onPct(Math.round(100 * e.loaded / e.total));
+    x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch (e) {}
+      if (x.status === 401) { login(); return fail(new Error('login')); }
+      x.status < 300 ? ok(d) : fail(new Error(d.detail || `Error ${x.status}`)); };
+    x.onerror = () => fail(new Error('The upload stopped: check the connection and try again'));
+    x.send(fd);
+  });
+}
 async function trySend(blob, name) {
   const models = $$('#trymodels input:checked').map(x => x.value);
   if (!models.length) return toast('Choose at least one model');
   const btn = $('#trymic'), out = $('#tryout');
+  clearTimeout(tryPoll);
   btn.classList.add('busy');
-  out.innerHTML = `<div class="vpending busy" style="margin-top:18px">${SPIN}<span class="vmsg">Uploading the recording…</span></div>`;
-  const fd = new FormData(); fd.append('file', blob, name);
+  out.innerHTML = `<div class="vpending busy" style="margin-top:18px">${SPIN}<span class="vmsg" id="trymsg">Uploading the recording…</span></div>
+    <div class="tbar up"><i id="trybar"></i></div>`;
   let item;
-  try { item = await api('try', {method: 'POST', body: fd}); }
-  catch (e) { out.innerHTML = ''; btn.classList.remove('busy'); return toast(e.message); }
+  try {
+    item = await tryUpload(blob, name, p => {
+      const m = $('#trymsg'), b = $('#trybar');
+      if (m) m.textContent = p < 100 ? `Uploading the recording… ${p} %` : 'Reading the recording…';
+      if (b) { b.style.width = p + '%'; b.parentNode.classList.toggle('busy', p >= 100); }  // 100 %: the server reads it
+    });
+    item = await api(`try/${item.id}/run`, {method: 'POST', body: {models}});
+  } catch (e) { out.innerHTML = ''; btn.classList.remove('busy'); return toast(e.message); }
   btn.classList.remove('busy');
   out.innerHTML = tryCard(item, models);
   tryPlayer(out);
-  const runOne = async m => {
-    const card = out.querySelector(`[data-m="${m}"]`), t0 = Date.now(), el = card.querySelector('.tsec');
-    const timer = setInterval(() => el.textContent = `${Math.round((Date.now() - t0) / 1000)} s`, 500);
-    try { const r = await api(`try/${item.id}/${m}`, {method: 'POST'}); item.results = item.results.filter(x => x.model !== m).concat(r); card.outerHTML = tryResult(r); }
-    catch (e) { card.outerHTML = tryResult({model: m, label: tryLabel(m), text: '', error: e.message}); }
-    clearInterval(timer);
-  };
-  const local = models.filter(m => m !== 'myt');
-  await Promise.all([models.includes('myt') ? runOne('myt') : null, (async () => { for (const m of local) await runOne(m); })()]);
-  api('try/models').then(x => TRY = x).catch(() => {}); tryHistory();
+  tryShow(item);
+  tryWatch(item.id);
+}
+function tryBar(j) {  // how far the model is: a filling bar once the pieces are counted, a moving stripe before
+  const pct = j?.total ? Math.round(100 * j.done / j.total) : 0;
+  return `<div class="tbar ${j?.total ? '' : 'busy'}"><i style="width:${pct}%"></i></div>`;
+}
+function tryWaitText(m, j) {
+  if (!j) return 'Starting…';
+  if (j.state === 'queued') return 'Waiting for the other model to finish…';
+  if (j.state === 'loading') return 'Getting the model ready (first time only, about a minute)…';
+  if (!j.total) return m === 'myt' ? 'Sending to myt…' : 'Transcribing…';
+  return `${m === 'myt' ? 'myt is transcribing' : 'Transcribing'}… part ${Math.min(j.done + 1, j.total)} of ${j.total} (${Math.round(100 * j.done / j.total)} %)`;
+}
+function tryShow(item) {  // fill each waiting card with its progress, or its text once done; true while any model runs
+  const root = $(`#tryout .tryres[data-id="${item.id}"]`); if (!root) return false;
+  const done = Object.fromEntries(item.results.map(r => [r.model, r]));
+  let busy = false;
+  root.querySelectorAll('.tcard.wait').forEach(card => {
+    const m = card.dataset.m, j = item.jobs?.[m];
+    if (j) { busy = true; card.querySelector('.twait .twt').textContent = tryWaitText(m, j); card.querySelector('.tsec').textContent = fmt(j.elapsed); const bar = card.querySelector('.tbar'); bar.classList.toggle('busy', !j.total); bar.firstChild.style.width = (j.total ? Math.round(100 * j.done / j.total) : 0) + '%'; }
+    else if (done[m]) card.outerHTML = tryResult(done[m]);
+    else card.outerHTML = tryResult({model: m, label: tryLabel(m), text: '', error: 'Stopped before the end (the server restarted): send it again'});
+  });
+  return busy;
+}
+function tryWatch(id) {  // ask every 2 s until every model is done; stops when the page changes
+  clearTimeout(tryPoll);
+  tryPoll = setTimeout(async () => {
+    if (!$(`#tryout .tryres[data-id="${id}"]`)) return;
+    let item; try { item = await api(`try/${id}`); } catch (e) { return tryWatch(id); }  // a blip: ask again
+    if (tryShow(item)) return tryWatch(id);
+    api('try/models').then(x => TRY = x).catch(() => {}); tryHistory();
+  }, 2000);
 }
 const tryLabel = m => (TRY?.models.find(x => x.id === m) || {label: m}).label;
 function tryCard(item, waiting) {
@@ -747,7 +792,7 @@ function tryCard(item, waiting) {
       <div><b>Your recording</b><small>${fmt(item.duration)} · ${new Date(item.created_at * 1000).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'})}</small></div></div>
     <div class="tgrid">${order.map(m => done[m] && !waiting.includes(m) ? tryResult(done[m]) : `<div class="tcard wait" data-m="${m}">
       <div class="ttop"><b>${esc(tryLabel(m))}</b><span class="tsec">0 s</span></div>
-      <p class="twait">${SPIN}${m === 'myt' ? 'Sending to myt…' : firstUse(m) ? 'Getting the model ready (first time only, about a minute)…' : 'Transcribing…'}</p></div>`).join('')}</div></div>`;
+      <p class="twait">${SPIN}<span class="twt">${item.jobs?.[m] ? tryWaitText(m, item.jobs[m]) : m === 'myt' ? 'Sending to myt…' : firstUse(m) ? 'Getting the model ready (first time only, about a minute)…' : 'Transcribing…'}</span></p>${tryBar(item.jobs?.[m])}</div>`).join('')}</div></div>`;
 }
 function tryResult(r) {
   return `<div class="tcard ${r.error ? 'err' : ''}" data-m="${r.model}"><div class="ttop"><b>${esc(r.label)}</b>${r.seconds != null && !r.error ? `<span class="tsec">took ${r.seconds} s</span>` : ''}</div>
@@ -765,9 +810,9 @@ function tryPlayer(root) {
 async function tryHistory() {
   const el = $('#tryhist'); if (!el) return;
   const cur = $('#tryout .tryres')?.dataset.id;
-  const xs = (await api('try')).filter(x => x.id !== cur && x.results.length);
+  const xs = (await api('try')).filter(x => x.id !== cur && (x.results.length || Object.keys(x.jobs || {}).length));
   if (!$('#tryhist')) return;
-  el.innerHTML = xs.length ? xs.map(x => tryCard(x, [])).join('') : '<p class="sub">Nothing yet: your tries will be kept here.</p>';
+  el.innerHTML = xs.length ? xs.map(x => tryCard(x, Object.keys(x.jobs || {}))).join('') : '<p class="sub">Nothing yet: your tries will be kept here.</p>';
   tryPlayer(el);
 }
 

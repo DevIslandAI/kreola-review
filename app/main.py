@@ -13,6 +13,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import asr, backup, bootstrap, lookup, store, voice
@@ -295,22 +296,34 @@ def try_history():
 @app.post("/api/try")
 async def try_upload(file: UploadFile = File(...)):
     raw = await file.read()
-    if len(raw) > 60_000_000:
-        raise HTTPException(413, "The file is too big")
+    if len(raw) > 250_000_000:
+        raise HTTPException(413, "The file is too big (over 250 MB)")
     try:
-        return asr.save(raw)
+        return await run_in_threadpool(asr.save, raw)  # decoding an hour of audio takes a few seconds: not on the main loop
     except ValueError as e:
         raise HTTPException(400, str(e))
     except Exception:
         raise HTTPException(400, "This file could not be read as audio")
 
 
-@app.post("/api/try/{tid}/{model}")
-def try_run(tid: str, model: str):  # plain def: FastAPI runs it in a worker thread, so a slow model never blocks the site
-    res = asr.run(tid, model)
-    if res is None:
+class TryRun(BaseModel):
+    models: list[str]
+
+
+@app.post("/api/try/{tid}/run")
+def try_run(tid: str, body: TryRun):  # starts the models in the background and answers at once
+    item = asr.start(tid, body.models)
+    if item is None:
         raise HTTPException(404)
-    return res
+    return item
+
+
+@app.get("/api/try/{tid}")
+def try_status(tid: str):  # the page asks every few seconds while models are running
+    item = asr.status(tid)
+    if item is None:
+        raise HTTPException(404)
+    return item
 
 
 @app.get("/api/try/{tid}/audio")

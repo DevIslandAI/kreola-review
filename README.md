@@ -121,8 +121,11 @@ app still works, but its log shows `backup FAILED`.
 
 ## The Try tab (test the models)
 
-Record yourself (or upload a recording, up to 5 minutes), tick the models, and each model's text appears as soon as it is
-ready, with the time it took. Every try is kept in `DATA_DIR/tries` (audio + texts) and listed under "Earlier tries".
+Record yourself or upload a recording (any audio or video file: iPhone Voice Memos `.m4a`, `.mp3`, `.wav`...; up to
+60 minutes, `TRY_MAX_MINUTES`, and 250 MB), tick the models, and each model's text appears as soon as it is ready, with
+the time it took. The models run in the background on the server and the page shows how far each one is (part 12 of
+45), so a whole meeting works: closing the page or locking the phone does not stop it, and the try is still there
+when you come back. Every try is kept in `DATA_DIR/tries` (audio + texts) and listed under "Earlier tries".
 
 - **Kreola v1** and **Omnilingual 300M, untrained** run on the server's processor with sherpa-onnx, from the int8 files
   in the private model repo `devislandai/kreola-asr-training` (`onnx/<name>/`, made by `kreola-data/train/export_onnx.py`).
@@ -132,7 +135,9 @@ ready, with the time it took. Every try is kept in `DATA_DIR/tries` (audio + tex
 - **myt** goes through its API (`MYT_API_KEY`, `MYT_BASE_URL`). It is paid, so the page sends it at most
   `TRY_MYT_MINUTES_PER_DAY` minutes of audio a day (default 60); after that the other models still work.
 - Recordings longer than 30 s are cut at the quietest moments into pieces of at most 30 s (what the models were
-  trained on) and joined back.
+  trained on) and joined back; myt gets pieces of up to 2 minutes. Our models take turns on the processor (one at a
+  time), so a second try waits while another is running. Rough speed with 2 threads: a 20-minute meeting takes a few
+  minutes per model. A server restart stops a running try; the page then says so and it can be sent again.
 
 ## Costs
 
