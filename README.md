@@ -59,6 +59,7 @@ Every change is saved on the server as you go.
 | `app/main.py` | the web server (FastAPI): pages, saving, audio, search, voice notes, export |
 | `app/lookup.py` | word search: dictionary + Claude (Opus 5.5, spelling rules in the prompt, spending stop) |
 | `app/voice.py` | voice notes: stored, then transcribed with myt ASR |
+| `app/asr.py` | the **Try** tab: a recording goes to each chosen model (Kreola v1, myt, the untrained 300M) and comes back as text |
 | `app/store.py` | the SQLite database: clips, voice notes, Claude searches, rules, spending |
 | `app/static/` | the interface (plain HTML/CSS/JS, no build step) |
 | `app/data/dictionary.json` | 447 Kreol entries (vocabulary sheet, Lortograf 2011) + 40,000 French + 40,000 English words |
@@ -117,6 +118,21 @@ app still works, but its log shows `backup FAILED`.
 2. In the `/data` volume, replace `reviews.db` with the chosen backup's `reviews.db`, and copy back the files from
    `backups/voice/` into `voice/`.
 3. Start the app again.
+
+## The Try tab (test the models)
+
+Record yourself (or upload a recording, up to 5 minutes), tick the models, and each model's text appears as soon as it is
+ready, with the time it took. Every try is kept in `DATA_DIR/tries` (audio + texts) and listed under "Earlier tries".
+
+- **Kreola v1** and **Omnilingual 300M, untrained** run on the server's processor with sherpa-onnx, from the int8 files
+  in the private model repo `devislandai/kreola-asr-training` (`onnx/<name>/`, made by `kreola-data/train/export_onnx.py`).
+  They are downloaded on first use (needs `HF_TOKEN` with read access) and loaded once: the first try takes about a
+  minute, later ones a few seconds. Each loaded model uses about 1.1 GB of memory; `ASR_THREADS` (default 2) sets the
+  processor threads.
+- **myt** goes through its API (`MYT_API_KEY`, `MYT_BASE_URL`). It is paid, so the page sends it at most
+  `TRY_MYT_MINUTES_PER_DAY` minutes of audio a day (default 60); after that the other models still work.
+- Recordings longer than 30 s are cut at the quietest moments into pieces of at most 30 s (what the models were
+  trained on) and joined back.
 
 ## Costs
 

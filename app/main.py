@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import backup, bootstrap, lookup, store, voice
+from . import asr, backup, bootstrap, lookup, store, voice
 from .config import CLAUDE_MAX_USD, DATA_DIR, HOSTED, PASSWORD, REVIEWER, ROOT, SESSION_SECRET
 
 bootstrap.ensure_data()  # a new server fetches the review set and audio from Hugging Face once
@@ -279,6 +279,46 @@ def get_voice(vid: int):
     if not v:
         raise HTTPException(404)
     return FileResponse(voice.playable(voice.VOICE / v["file"]), media_type="audio/mpeg")  # MP3 plays everywhere
+
+
+# ---- Try the models: record (or upload) audio, then each chosen model transcribes it -------------------------------
+@app.get("/api/try/models")
+def try_models():
+    return {"models": asr.available(), "max_seconds": asr.MAX_SECONDS}
+
+
+@app.get("/api/try")
+def try_history():
+    return asr.history()
+
+
+@app.post("/api/try")
+async def try_upload(file: UploadFile = File(...)):
+    raw = await file.read()
+    if len(raw) > 60_000_000:
+        raise HTTPException(413, "The file is too big")
+    try:
+        return asr.save(raw)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception:
+        raise HTTPException(400, "This file could not be read as audio")
+
+
+@app.post("/api/try/{tid}/{model}")
+def try_run(tid: str, model: str):  # plain def: FastAPI runs it in a worker thread, so a slow model never blocks the site
+    res = asr.run(tid, model)
+    if res is None:
+        raise HTTPException(404)
+    return res
+
+
+@app.get("/api/try/{tid}/audio")
+def try_audio(tid: str):
+    p = asr.audio_path(tid)
+    if not p:
+        raise HTTPException(404)
+    return FileResponse(p, media_type="audio/mpeg")
 
 
 @app.get("/api/export", response_class=PlainTextResponse)
