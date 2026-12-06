@@ -314,11 +314,12 @@ async def try_upload(file: UploadFile = File(...)):
 
 class TryRun(BaseModel):
     models: list[str]
+    speakers: int = -1  # 0 = off, -1 = find how many, 2-8 = known number of speakers
 
 
 @app.post("/api/try/{tid}/run")
 def try_run(tid: str, body: TryRun):  # starts the models in the background and answers at once
-    item = asr.start(tid, body.models)
+    item = asr.start(tid, body.models, max(-1, min(body.speakers, 8)))
     if item is None:
         raise HTTPException(404)
     return item

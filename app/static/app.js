@@ -684,11 +684,15 @@ async function tryPage() {
       <div class="trymodels" id="trymodels">${TRY.models.map(m => `<label class="tm ${m.ready ? '' : 'off'}" title="${esc(m.note)}">
         <input type="checkbox" value="${m.id}" ${sel.includes(m.id) && m.ready ? 'checked' : ''} ${m.ready ? '' : 'disabled'}>
         <span><b>${esc(m.label)}</b><small>${esc(m.ready ? m.note : m.id === 'myt' ? 'no myt key on this server' : 'not installed yet')}</small></span></label>`).join('')}</div>
+      <label class="tspk">Who is speaking <select id="tryspk">${[[-1, 'Find the speakers'], [0, 'Off'], [2, '2 speakers'], [3, '3 speakers'], [4, '4 speakers'], [5, '5 speakers'], [6, '6 speakers']]
+        .map(([v, t]) => `<option value="${v}" ${String(v) === (localStorage.getItem('trySpk') || '-1') ? 'selected' : ''}>${t}</option>`).join('')}</select>
+        <small>our models only (myt gives no word times)</small></label>
     </div>
     <div id="tryout"></div>
     <h2 style="margin-top:34px">Earlier tries</h2><div id="tryhist" class="tryhist"><p class="sub">Loading…</p></div>
   </div>`;
   $$('#trymodels input').forEach(i => i.onchange = () => localStorage.setItem('trySel', JSON.stringify($$('#trymodels input:checked').map(x => x.value))));
+  $('#tryspk').onchange = e => localStorage.setItem('trySpk', e.target.value);
   $('#trymic').onclick = tryRecord;
   $('#tryfile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) trySend(f, f.name); };
   const running = (await api('try').catch(() => [])).find(x => Object.keys(x.jobs || {}).length);
@@ -742,7 +746,7 @@ async function trySend(blob, name) {
       if (m) m.textContent = p < 100 ? `Uploading the recording… ${p} %` : 'Reading the recording…';
       if (b) { b.style.width = p + '%'; b.parentNode.classList.toggle('busy', p >= 100); }  // 100 %: the server reads it
     });
-    item = await api(`try/${item.id}/run`, {method: 'POST', body: {models}});
+    item = await api(`try/${item.id}/run`, {method: 'POST', body: {models, speakers: +($('#tryspk')?.value ?? -1)}});
   } catch (e) { out.innerHTML = ''; btn.classList.remove('busy'); return toast(e.message); }
   btn.classList.remove('busy');
   out.innerHTML = tryCard(item, models);
@@ -758,6 +762,7 @@ function tryWaitText(m, j) {
   if (!j) return 'Starting…';
   if (j.state === 'queued') return 'Waiting for the other model to finish…';
   if (j.state === 'loading') return 'Getting the model ready (first time only, about a minute)…';
+  if (j.state === 'speakers') return 'Finding who is speaking… (about a minute per 8 minutes of audio)';
   if (!j.total) return m === 'myt' ? 'Sending to myt…' : 'Transcribing…';
   return `${m === 'myt' ? 'myt is transcribing' : 'Transcribing'}… part ${Math.min(j.done + 1, j.total)} of ${j.total} (${Math.round(100 * j.done / j.total)} %)`;
 }
@@ -795,12 +800,44 @@ function tryCard(item, waiting) {
       <p class="twait">${SPIN}<span class="twt">${item.jobs?.[m] ? tryWaitText(m, item.jobs[m]) : m === 'myt' ? 'Sending to myt…' : firstUse(m) ? 'Getting the model ready (first time only, about a minute)…' : 'Transcribing…'}</span></p>${tryBar(item.jobs?.[m])}</div>`).join('')}</div></div>`;
 }
 function tryResult(r) {
-  return `<div class="tcard ${r.error ? 'err' : ''}" data-m="${r.model}"><div class="ttop"><b>${esc(r.label)}</b>${r.seconds != null && !r.error ? `<span class="tsec">took ${r.seconds} s</span>` : ''}</div>
-    ${r.error ? `<p class="terr">${esc(r.error)}</p>` : r.text ? `<p class="ttext">${esc(r.text)}</p>` : '<p class="ttext none">(no words heard)</p>'}</div>`;
+  const n = r.turns?.length ? new Set(r.turns.map(t => t.speaker)).size : 0;
+  const body = r.error ? `<p class="terr">${esc(r.error)}</p>`
+    : n ? `<div class="ttext tturns">${r.turns.map(t => `<p class="tturn" data-s="${t.start}" data-e="${t.end}"><button class="tts s${(t.speaker - 1) % 6}" data-t="${t.start}" title="Play from here">Speaker ${t.speaker} · ${fmt(t.start)}</button> ${tWords(t)}</p>`).join('')}</div>`
+    : r.text ? `<p class="ttext">${esc(r.text)}</p>` : '<p class="ttext none">(no words heard)</p>';
+  return `<div class="tcard ${r.error ? 'err' : ''}" data-m="${r.model}"><div class="ttop"><b>${esc(r.label)}</b>${r.seconds != null && !r.error ? `<span class="tsec">took ${r.seconds} s${r.speech_share != null ? ` · ${Math.round(100 * (1 - r.speech_share))} % silence skipped` : ''}${n ? ` · ${n} speaker${n > 1 ? 's' : ''}` : ''}</span>` : ''}</div>
+    ${body}${r.speaker_error ? `<p class="sub" style="font-size:.8rem">${esc(r.speaker_error)}</p>` : ''}</div>`;
 }
-const tAudio = new Audio(); let tBtn = null;
-tAudio.onended = tAudio.onpause = () => { if (tBtn) tBtn.innerHTML = PLAYI; };
+function tWords(t) {  // each word with its start time, so the word being heard can light up (older tries: plain text)
+  const ws = t.text.split(' ');
+  return t.w?.length === ws.length ? ws.map((w, i) => `<span class="tw" data-s="${t.w[i]}">${esc(w)}</span>`).join(' ') : esc(t.text);
+}
+const tAudio = new Audio(); let tBtn = null, tRaf = 0;
+tAudio.onended = tAudio.onpause = () => { if (tBtn) tBtn.innerHTML = PLAYI; cancelAnimationFrame(tRaf); tFollow(); };
+tAudio.onplay = () => { const f = () => { tFollow(); if (!tAudio.paused) tRaf = requestAnimationFrame(f); }; cancelAnimationFrame(tRaf); f(); };
+tAudio.onseeked = () => tFollow();
+function tLast(xs, t) {  // the last element that has started by time t
+  let cur = null; for (const x of xs) { if (+x.dataset.s <= t) cur = x; else break; } return cur;
+}
+function tFollow() {  // follow the recording: the paragraph and the word being heard light up in each model's text
+  const res = tBtn?.closest('.tryres'); const t = tAudio.currentTime + 0.05;
+  document.querySelectorAll('.tturns').forEach(box => {
+    const mine = box.closest('.tryres') === res && tAudio.currentTime > 0;
+    const p = mine ? tLast(box.children, t) : null, w = p ? tLast(p.querySelectorAll('.tw'), t) : null;
+    if (box._p !== p) {
+      box._p?.classList.remove('on'); p?.classList.add('on'); box._p = p;
+      if (p && !tAudio.paused) box.scrollTop = p.offsetTop - box.offsetTop - box.clientHeight / 3;  // only scrolls a box that scrolls
+    }
+    if (box._w !== w) { box._w?.classList.remove('on'); w?.classList.add('on'); box._w = w; }
+  });
+}
 function tryPlayer(root) {
+  root.onclick = e => {  // a speaker turn or a word: play the recording from there (one listener, so cards filled in later work too)
+    const b = e.target.closest('.tts, .tw'); if (!b) return;
+    const res = b.closest('.tryres'), play = res.querySelector('.vplay'), src = `api/try/${res.dataset.id}/audio`;
+    if (tBtn !== play) { if (tBtn) tBtn.innerHTML = PLAYI; tBtn = play; tAudio.src = src; }
+    const go = () => { tAudio.currentTime = +(b.dataset.t ?? b.dataset.s); tAudio.play().then(() => play.innerHTML = PAUSEI).catch(() => {}); };
+    tAudio.readyState ? go() : tAudio.addEventListener('loadedmetadata', go, {once: true});
+  };
   root.querySelectorAll('.tryres .vplay').forEach(b => b.onclick = () => {
     if (tBtn === b && !tAudio.paused) return tAudio.pause();
     if (tBtn !== b) { if (tBtn) tBtn.innerHTML = PLAYI; tBtn = b; tAudio.src = `api/try/${b.closest('.tryres').dataset.id}/audio`; }

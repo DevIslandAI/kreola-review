@@ -134,8 +134,19 @@ when you come back. Every try is kept in `DATA_DIR/tries` (audio + texts) and li
   processor threads.
 - **myt** goes through its API (`MYT_API_KEY`, `MYT_BASE_URL`). It is paid, so the page sends it at most
   `TRY_MYT_MINUTES_PER_DAY` minutes of audio a day (default 60); after that the other models still work.
-- Recordings longer than 30 s are cut at the quietest moments into pieces of at most 30 s (what the models were
-  trained on) and joined back; myt gets pieces of up to 2 minutes. Our models take turns on the processor (one at a
+- Only the speech is transcribed: a speech detector (Silero VAD, MIT licence, the file `app/vad/silero_vad.onnx`, run
+  by sherpa-onnx) finds where someone speaks, and pauses and noise are skipped, so no model writes invented words
+  there. Each result shows how much was skipped. The speech parts are joined into pieces of at most 30 s (what the
+  models were trained on); myt gets pieces of up to 2 minutes. If the detector cannot run, the whole recording is
+  cut at its quietest moments instead.
+- **Who is speaking** (choice under the models: find the speakers, a known number, or off): speaker diarization by
+  sherpa-onnx with two small models downloaded once from the model repo (`diarize/`: pyannote segmentation 3.0, MIT;
+  WeSpeaker ResNet34 voiceprints, Apache 2.0). It runs once per try (about 3 minutes for a 22-minute meeting on the
+  laptop), then each word of our models goes to the speaker talking at that moment and the text is shown as
+  "Speaker 1 · 0:42 …" paragraphs; tapping one (or any word) plays the recording from there, and while it plays the
+  paragraph and the word being heard light up, so a wrong speaker switch is easy to spot. myt gives no word times, so its text
+  stays plain. `TRY_SPEAKER_THRESHOLD` (default 0.5) sets how easily voices are split: on Recording 15, 0.5 found 2
+  speakers, 0.3 found 5, 0.2 found 10. Our models take turns on the processor (one at a
   time), so a second try waits while another is running. Rough speed with 2 threads: a 20-minute meeting takes a few
   minutes per model. A server restart stops a running try; the page then says so and it can be sent again.
 
