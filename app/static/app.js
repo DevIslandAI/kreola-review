@@ -261,8 +261,8 @@ function rail() {
   $('#rail .c.on')?.scrollIntoView({block: 'nearest', inline: 'nearest'});
 }
 let audioSrc = '';
-const DRAFT = {ht: 'Kreol', fr: 'French', en: 'English'};
-/* Second review: another draft replaces the words of this clip (your fixes on it are cleared, after asking) */
+const DRAFT = {ht: 'Kreol', fr: 'French', en: 'English', myt: 'myt', kreola: 'Kreola v1'};
+/* Second review and real meetings: another draft replaces the words of this clip (your fixes on it are cleared, after asking) */
 function useDraft(l) {
   const c = C(); if (l === c.draft || !c.drafts[l]) return;
   if (Object.keys(S().edits).length && !confirm(`Your fixes on this clip will be cleared. Use the ${DRAFT[l]} version?`)) return;
@@ -275,15 +275,15 @@ function load(i) {
   if (i >= EX.clips.length) return finished();
   const src = 'api/audio/' + encodeURIComponent(C().src || EX.id);
   if (src !== audioSrc) { audioSrc = src; audio.src = src; }
-  const two = !!C().drafts;
+  const two = !!C().orig, drafts = C().drafts ? `
+    <div class="drafts"><span>${two ? 'New transcript in' : 'Draft from'}</span><div class="seg">${Object.keys(DRAFT).filter(l => C().drafts[l]).map(l => `<button data-d="${l}" class="${l === C().draft ? 'on' : ''}">${DRAFT[l]}</button>`).join('')}</div>
+      <span class="hint">Pick the closest one, then fix the words.</span></div>` : '';
   $('#clipcard').innerHTML = (two ? `
     <div class="extitle" title="${esc(C().title)}"><span class="et">${esc(C().title)}</span>
       <span class="meta"><span class="tag2">Second review</span><i></i><span>${nice(C().category)}</span><i></i><span>${esc(C().orig)}</span><button class="nubtn" id="nubtn"></button></span></div>
-    ${C().note ? `<p class="yournote"><b>Your comment:</b> ${esc(C().note)}</p>` : ''}
-    <div class="drafts"><span>New transcript in</span><div class="seg">${Object.keys(DRAFT).filter(l => C().drafts[l]).map(l => `<button data-d="${l}" class="${l === C().draft ? 'on' : ''}">${DRAFT[l]}</button>`).join('')}</div>
-      <span class="hint">Pick the closest one, then fix the words.</span></div>` : `
+    ${C().note ? `<p class="yournote"><b>Your comment:</b> ${esc(C().note)}</p>` : ''}${drafts}` : `
     <div class="extitle" title="${esc(EX.title)}"><span class="et">${esc(EX.title)}</span>
-      <span class="meta"><span>${nice(EX.category)}</span><i></i><span>${fmt(EX.duration)}</span><i></i><span><span class="dot ${EX.difficulty}"></span>${DIFF[EX.difficulty]}</span><i></i><span>${langs(EX)}</span><button class="nubtn" id="nubtn"></button></span></div>`) + `
+      <span class="meta"><span>${nice(EX.category)}</span><i></i><span>${fmt(EX.duration)}</span><i></i><span><span class="dot ${EX.difficulty}"></span>${DIFF[EX.difficulty]}</span><i></i><span>${langs(EX)}</span><button class="nubtn" id="nubtn"></button></span></div>${drafts}`) + `
     <div class="player"><button class="play" id="play" aria-label="Play clip"><svg id="pi" width="20" height="20" viewBox="0 0 20 20"><path d="M6 3.5v13l11-6.5z" fill="currentColor"/></svg></button>
       <div class="track"><div class="scrub" id="scrub"><div id="ticks"></div><div class="hl" id="hl"></div></div><div class="times"><span id="tcur">0:00</span><span>${fmt(C().dur)}</span></div></div>
       <div class="speed" id="speed"><button data-r=".75">0.75×</button><button data-r="1" class="on">1×</button></div></div>
@@ -292,7 +292,7 @@ function load(i) {
     <div class="sect"><h3>Comment on the whole clip</h3><div class="chips" id="clipchips"></div>
       <div class="field" style="margin-top:12px"><input id="clipnote" placeholder="Anything about this clip"><button class="mic" id="clipmic" title="Record a voice note"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button></div>
       <div id="clipvoice"></div></div>
-    <div class="sect"><h3>Before and after</h3><div class="cmp"><div class="pane"><small>${two ? 'New draft' : 'myt wrote'}</small><p id="before"></p></div>
+    <div class="sect"><h3>Before and after</h3><div class="cmp"><div class="pane"><small>${two ? 'New draft' : C().drafts ? DRAFT[C().draft] + ' wrote' : 'myt wrote'}</small><p id="before"></p></div>
       <span class="arrow" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
       <div class="pane now"><small>Your version</small><p id="after"></p></div></div></div>`;
   $('#play').onclick = () => { if (audio.paused) playClip(); else stopAudio(); };

@@ -21,6 +21,12 @@ from .config import CLAUDE_MAX_USD, DATA_DIR, HOSTED, PASSWORD, REVIEWER, ROOT, 
 
 bootstrap.ensure_data()  # a new server fetches the review set and audio from Hugging Face once
 SET = json.loads((DATA_DIR / "review_set.json").read_text(encoding="utf-8"))
+# Real meetings (tools/build_meetings.py): category "real_meeting" in the Conversation family, two drafts per clip
+# (myt, Kreola v1), split "exam" (the meeting test of the next training). Fetched at every start, like second_review.
+bootstrap.fetch_meetings()
+_MEET = DATA_DIR / "meetings.json"
+if _MEET.exists():
+    SET["excerpts"] += json.loads(_MEET.read_text(encoding="utf-8"))["excerpts"]
 EXCERPTS = {e["id"]: e for e in SET["excerpts"]}
 CLIPS = {c["clip_id"]: (e, c) for e in SET["excerpts"] for c in e["clips"]}
 # the language of every word (K Kreol, F French, E English, N name): tools/tag_languages.py; the reviewer can change it
@@ -347,7 +353,7 @@ def export():
         e, c = CLIPS[cid]
         e = EXCERPTS[c["src"]] if "src" in c else e
         words, langs = final_words(c, s, tags=True)
-        extra = {"replaces": c["orig"], "draft": draft_of(c, s)} if "drafts" in c else {"triage": OUT_OF_TRAINING.get(cid)}
+        extra = ({"replaces": c["orig"]} if "orig" in c else {}) | {"draft": draft_of(c, s)} if "drafts" in c else {"triage": OUT_OF_TRAINING.get(cid)}
         lines.append(json.dumps({"clip_id": cid, "excerpt_id": e["id"], "split": e["split"], "verdict": s["verdict"],
                                  "train": s["verdict"] in TRAIN and cid not in OUT_OF_TRAINING, **extra,
                                  "text": " ".join(words), "word_langs": langs, "myt_text": " ".join(t["t"] for t in toks(c, s)),
