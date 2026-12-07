@@ -59,7 +59,7 @@ Every change is saved on the server as you go.
 | `app/main.py` | the web server (FastAPI): pages, saving, audio, search, voice notes, export |
 | `app/lookup.py` | word search: dictionary + Claude (Opus 5.5, spelling rules in the prompt, spending stop) |
 | `app/voice.py` | voice notes: stored, then transcribed with myt ASR |
-| `app/asr.py` | the **Try** tab: a recording goes to each chosen model (Kreola v1, myt, the untrained 300M) and comes back as text |
+| `app/asr.py` | the **Try** tab: a recording goes to each chosen model (Kreola v2, Kreola v1, myt, the untrained 300M) and comes back as text |
 | `app/store.py` | the SQLite database: clips, voice notes, Claude searches, rules, spending |
 | `app/static/` | the interface (plain HTML/CSS/JS, no build step) |
 | `app/data/dictionary.json` | 447 Kreol entries (vocabulary sheet, Lortograf 2011) + 40,000 French + 40,000 English words |
@@ -127,7 +127,7 @@ the time it took. The models run in the background on the server and the page sh
 45), so a whole meeting works: closing the page or locking the phone does not stop it, and the try is still there
 when you come back. Every try is kept in `DATA_DIR/tries` (audio + texts) and listed under "Earlier tries".
 
-- **Kreola v1** and **Omnilingual 300M, untrained** run on the server's processor with sherpa-onnx, from the int8 files
+- **Kreola v2**, **Kreola v1** and **Omnilingual 300M, untrained** run on the server's processor with sherpa-onnx, from the int8 files
   in the private model repo `devislandai/kreola-asr-training` (`onnx/<name>/`, made by `kreola-data/train/export_onnx.py`).
   They are downloaded on first use (needs `HF_TOKEN` with read access) and loaded once: the first try takes about a
   minute, later ones a few seconds. Each loaded model uses about 1.1 GB of memory; `ASR_THREADS` (default 2) sets the

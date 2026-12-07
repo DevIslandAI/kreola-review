@@ -34,12 +34,13 @@ from .config import DATA_DIR, env
 SR = 16000
 REPO = env("ASR_REPO", "devislandai/kreola-asr-training")
 MODELS = {  # shown in this order; "repo_dir" = the folder of the int8 files in REPO
-    "kreola_v1": {"label": "Kreola v1", "note": "our model, trained on 72 h (4 Dec 2026)", "repo_dir": "onnx/kreola_v1"},
+    "kreola_v2": {"label": "Kreola v2", "note": "our model, trained with meeting noise (7 Dec 2026)", "repo_dir": "onnx/kreola_v2"},
+    "kreola_v1": {"label": "Kreola v1", "note": "our first model (4 Dec 2026), to compare", "repo_dir": "onnx/kreola_v1"},
     "myt": {"label": "myt", "note": "the paid service (online)"},
     "base_300m_v2": {"label": "Omnilingual 300M, untrained", "note": "the starting point, before our training",
                      "repo_dir": "onnx/base_300m_v2"},
 }
-DEFAULT = ["kreola_v1", "myt"]
+DEFAULT = ["kreola_v2", "myt"]
 MAX_SECONDS = int(float(env("TRY_MAX_MINUTES", "60")) * 60)  # one try: at most an hour of audio
 MYT_MINUTES_PER_DAY = float(env("TRY_MYT_MINUTES_PER_DAY", "60"))  # myt is paid: cap the audio sent to it from this page
 PIECE = 30
