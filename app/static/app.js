@@ -684,15 +684,15 @@ async function tryPage() {
       <div class="trymodels" id="trymodels">${TRY.models.map(m => `<label class="tm ${m.ready ? '' : 'off'}" title="${esc(m.note)}">
         <input type="checkbox" value="${m.id}" ${sel.includes(m.id) && m.ready ? 'checked' : ''} ${m.ready ? '' : 'disabled'}>
         <span><b>${esc(m.label)}</b><small>${esc(m.ready ? m.note : m.id === 'myt' ? 'no myt key on this server' : 'not installed yet')}</small></span></label>`).join('')}</div>
-      <label class="tspk">Who is speaking <select id="tryspk">${[[-1, 'Find the speakers'], [0, 'Off'], [2, '2 speakers'], [3, '3 speakers'], [4, '4 speakers'], [5, '5 speakers'], [6, '6 speakers']]
+      ${TRY.speakers ? `<label class="tspk">Who is speaking <select id="tryspk">${[[-1, 'Find the speakers'], [0, 'Off'], [2, '2 speakers'], [3, '3 speakers'], [4, '4 speakers'], [5, '5 speakers'], [6, '6 speakers']]
         .map(([v, t]) => `<option value="${v}" ${String(v) === (localStorage.getItem('trySpk') || '-1') ? 'selected' : ''}>${t}</option>`).join('')}</select>
-        <small>our models only (myt gives no word times)</small></label>
+        <small>our models only (myt gives no word times)</small></label>` : ''}
     </div>
     <div id="tryout"></div>
     <h2 style="margin-top:34px">Earlier tries</h2><div id="tryhist" class="tryhist"><p class="sub">Loading…</p></div>
   </div>`;
   $$('#trymodels input').forEach(i => i.onchange = () => localStorage.setItem('trySel', JSON.stringify($$('#trymodels input:checked').map(x => x.value))));
-  $('#tryspk').onchange = e => localStorage.setItem('trySpk', e.target.value);
+  if ($('#tryspk')) $('#tryspk').onchange = e => localStorage.setItem('trySpk', e.target.value);
   $('#trymic').onclick = tryRecord;
   $('#tryfile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) trySend(f, f.name); };
   const running = (await api('try').catch(() => [])).find(x => Object.keys(x.jobs || {}).length);
@@ -746,7 +746,7 @@ async function trySend(blob, name) {
       if (m) m.textContent = p < 100 ? `Uploading the recording… ${p} %` : 'Reading the recording…';
       if (b) { b.style.width = p + '%'; b.parentNode.classList.toggle('busy', p >= 100); }  // 100 %: the server reads it
     });
-    item = await api(`try/${item.id}/run`, {method: 'POST', body: {models, speakers: +($('#tryspk')?.value ?? -1)}});
+    item = await api(`try/${item.id}/run`, {method: 'POST', body: {models, speakers: TRY.speakers ? +($('#tryspk')?.value ?? -1) : 0}});
   } catch (e) { out.innerHTML = ''; btn.classList.remove('busy'); return toast(e.message); }
   btn.classList.remove('busy');
   out.innerHTML = tryCard(item, models);
@@ -800,7 +800,7 @@ function tryCard(item, waiting) {
       <p class="twait">${SPIN}<span class="twt">${item.jobs?.[m] ? tryWaitText(m, item.jobs[m]) : m === 'myt' ? 'Sending to myt…' : firstUse(m) ? 'Getting the model ready (first time only, about a minute)…' : 'Transcribing…'}</span></p>${tryBar(item.jobs?.[m])}</div>`).join('')}</div></div>`;
 }
 function tryResult(r) {
-  const n = r.turns?.length ? new Set(r.turns.map(t => t.speaker)).size : 0;
+  const n = TRY?.speakers && r.turns?.length ? new Set(r.turns.map(t => t.speaker)).size : 0;  // speakers off: plain text, older tries too
   const body = r.error ? `<p class="terr">${esc(r.error)}</p>`
     : n ? `<div class="ttext tturns">${r.turns.map(t => `<p class="tturn" data-s="${t.start}" data-e="${t.end}"><button class="tts s${(t.speaker - 1) % 6}" data-t="${t.start}" title="Play from here">Speaker ${t.speaker} · ${fmt(t.start)}</button> ${tWords(t)}</p>`).join('')}</div>`
     : r.text ? `<p class="ttext">${esc(r.text)}</p>` : '<p class="ttext none">(no words heard)</p>';

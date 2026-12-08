@@ -291,7 +291,7 @@ def get_voice(vid: int):
 # ---- Try the models: record (or upload) audio, then each chosen model transcribes it -------------------------------
 @app.get("/api/try/models")
 def try_models():
-    return {"models": asr.available(), "max_seconds": asr.MAX_SECONDS}
+    return {"models": asr.available(), "max_seconds": asr.MAX_SECONDS, "speakers": asr.SPEAKERS}
 
 
 @app.get("/api/try")
