@@ -4,11 +4,12 @@
   and stored in the private model repo devislandai/kreola-asr-training under onnx/<name>/). They are downloaded once
   into DATA_DIR/models and loaded the first time they are used (~10 s, ~1.1 GB of memory each).
 - myt goes through its API, like the voice notes.
-Only the speech is transcribed: a speech detector (Silero VAD, MIT licence, run by sherpa-onnx; app/vad/) finds the
+The raw models are tested (8 Dec 2026): the audio is only turned into 16 kHz mono, nothing is cleaned or cut out, and
+the whole recording is cut at its quietest moments into pieces of at most 30 s (the models were trained on clips of up
+to 30 s), transcribed piece by piece and joined; myt gets pieces of up to 2 min.
+With TRY_VAD=1 a speech detector (Silero VAD, MIT licence, run by sherpa-onnx; app/vad/) is used first: it finds the
 parts where someone speaks, and the pauses and noise in between are skipped (44 % of a real meeting, where models
-otherwise write invented words: TRAINING_PLAN_v2, 6 Dec 2026). The speech parts are joined into pieces of at most 30 s
-(the models were trained on clips of up to 30 s), transcribed piece by piece and joined; myt gets pieces of up to 2 min.
-If the detector cannot run, the whole recording is cut at its quietest moments instead, as before.
+otherwise write invented words: TRAINING_PLAN_v2, 6 Dec 2026); the speech parts are then joined into the pieces.
 Who speaks when (speaker diarization, sherpa-onnx; models in REPO under diarize/: pyannote segmentation 3.0, MIT, and
 WeSpeaker ResNet34 VoxCeleb voiceprints, Apache 2.0): found once per try, then every word of our models (which have
 word times) gets the speaker talking at that moment, and the text is shown as turns "Speaker 1: ...". myt gives no
@@ -47,6 +48,7 @@ PIECE = 30
 MYT_PIECE = 120  # myt is sent pieces of up to 2 min (cut at a quiet moment), so no single request is huge or slow
 TRIES = DATA_DIR / "tries"
 VAD_FILE = Path(__file__).resolve().parent / "vad" / "silero_vad.onnx"
+USE_VAD = env("TRY_VAD", "0") == "1"  # off (8 Dec 2026): test the raw models, with no step before them that changes the audio
 # Settings measured on the meeting test (Recording 15, Kreola v1, 6 Dec 2026), same audio each time:
 #   no detector              65.6 % WER strict, 54.4 % tolerant, 53 words invented in the 9 silent clips, 362 s
 #   0.4 / 0.2 s / no bridge  67.1 %, 56.8 %,  7 words, 218 s
@@ -390,12 +392,14 @@ def _job(tid, model):
             t = time.time()
             job.update(state="loading" if model != "myt" and model not in _loaded else "running", since=t)
             a = decode(TRIES / f"{tid}.webm")
-            try:
-                parts = speech_parts(a)
-                speech = round(sum(e - s for s, e in parts) / max(len(a), 1), 3)
-            except Exception as e:  # no detector: the whole recording, as before
-                print(f"speech detector not used ({e!r:.120})", flush=True)
-                parts, speech = None, None
+            parts, speech = None, None  # None = the whole recording
+            if USE_VAD:
+                try:
+                    parts = speech_parts(a)
+                    speech = round(sum(e - s for s, e in parts) / max(len(a), 1), 3)
+                except Exception as e:  # no detector: the whole recording
+                    print(f"speech detector not used ({e!r:.120})", flush=True)
+                    parts, speech = None, None
             progress = lambda done, total: job.update(state="running", done=done, total=total)
             extra = {}
             if parts == []:  # nothing but silence and noise
